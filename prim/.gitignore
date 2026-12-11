@@ -1,0 +1,24 @@
+# Environment variables & secrets (절대 업로드 금지)
+.env
+.env.*
+*.env
+.clasprc.json
+*service-account*.json
+gcp-key*.json
+
+# Python virtual environments
+ai-class-env/
+.venv/
+venv/
+env/
+
+# Python caches & build artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+dist/
+build/
