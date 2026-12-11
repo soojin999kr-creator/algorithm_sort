@@ -1,0 +1,74 @@
+name: Deploy Prim Service to Cloud Run
+
+on:
+  push:
+    branches: [ "main" ]
+    paths:
+      - 'prim/**'
+      - '.github/workflows/deploy-prim.yml'
+  workflow_dispatch:
+
+env:
+  PROJECT_ID: potent-well-510300-b9
+  REGION: us-central1
+  SERVICE_NAME: prim-navigation-mst
+  AR_REPO: cloud-run-source-deploy
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
+
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Configure Docker for Artifact Registry
+        run: gcloud auth configure-docker ${{ env.REGION }}-docker.pkg.dev --quiet
+
+      - name: Build and push container image
+        working-directory: prim
+        run: |
+          IMAGE="${{ env.REGION }}-docker.pkg.dev/${{ env.PROJECT_ID }}/${{ env.AR_REPO }}/${{ env.SERVICE_NAME }}:${{ github.sha }}"
+          docker build -t "$IMAGE" .
+          docker push "$IMAGE"
+          echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
+
+      - name: Deploy to Cloud Run
+        id: deploy
+        uses: google-github-actions/deploy-cloudrun@v2
+        with:
+          service: ${{ env.SERVICE_NAME }}
+          region: ${{ env.REGION }}
+          image: ${{ env.IMAGE }}
+          flags: >-
+            --allow-unauthenticated
+            --set-env-vars=GEMINI_API_KEY=${{ secrets.GEMINI_API_KEY }}
+
+      - name: Verify HTTP 200 Health Check
+        run: |
+          SERVICE_URL="${{ steps.deploy.outputs.url }}"
+          HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" "${SERVICE_URL}/health")
+          echo "Health check status: ${HTTP_CODE} (${SERVICE_URL}/health)"
+          if [ "$HTTP_CODE" -ne 200 ]; then
+            echo "Smoke test failed with HTTP ${HTTP_CODE}"
+            exit 1
+          fi
+
+      - name: Register URL to GAS Properties
+        if: ${{ secrets.GAS_WEBHOOK_URL != '' }}
+        run: |
+          SERVICE_URL="${{ steps.deploy.outputs.url }}"
+          curl -fsS -X POST -L \
+            -H "Content-Type: application/json" \
+            -d '{"serviceName": "prim-navigation-mst", "serviceUrl": "'"$SERVICE_URL"'"}' \
+            "${{ secrets.GAS_WEBHOOK_URL }}"
